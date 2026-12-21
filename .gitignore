@@ -1,0 +1,17 @@
+# Local research, recordings and private configuration
+/.local-history/
+/.local/
+.env
+.env.*
+!.env.example
+*.p12
+*.mobileprovision
+*.provisionprofile
+
+# Swift, Xcode and macOS
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.DS_Store
