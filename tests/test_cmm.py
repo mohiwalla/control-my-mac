@@ -93,6 +93,24 @@ class Cmm(unittest.TestCase):
         self.cmm("click", "--token", "s0:7")
         self.assertNotIn("--nx", self.cursor()[-1])
 
+    def test_keys_point_at_the_matching_button_of_a_keypad(self):
+        def window(labels):
+            return {**WINDOW, "elements": WINDOW["elements"][:1] + [
+                {"role": "AXButton", "label": l, "frame": {"x": 100 + 10 * i, "y": 140, "w": 10, "h": 10}}
+                for i, l in enumerate(labels)]}
+        self.replies({"get_window_state": [window([*"0123456789", "Clear"])]})
+        for key, nx in (("3", "0.175000"), ("escape", "0.525000")):
+            self.assertEqual(self.cmm("key", "--pid", "5", "--window", "9", key).returncode, 0)
+            shown = self.cursor()[-1]
+            self.assertEqual(shown[shown.index("--nx") + 1], nx)
+            self.assertIn("--click", shown)
+        self.assertEqual(len(self.calls("get_window_state")), 1)
+        self.assertEqual([c["key"] for c in self.calls("press_key")], ["3", "escape"])
+        # A Delete button without a number pad has nothing to do with the delete key.
+        self.replies({"get_window_state": [window(["Delete"])]})
+        self.cmm("key", "--session", "mail", "--pid", "5", "--window", "9", "delete")
+        self.assertNotIn("--nx", self.cursor()[-1])
+
     def test_refusal_is_an_error_and_is_not_retried(self):
         self.replies({"click": [refusal("stale_element_token")]})
         r = self.cmm("click", "--token", "s1:1")

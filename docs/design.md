@@ -18,6 +18,7 @@ The first plan was a new Swift driver. Cua Driver already covered input, capture
 - While nothing covers the target it sits one window level higher. Otherwise a click makes macOS raise the target over the cursor for a few frames, which looks like a flicker.
 - Positions are fractions of the window, so moving the window does not leave the cursor behind.
 - Its motion is modelled on the cursor in OpenAI's Codex: a curved glide on springs, then a short wiggle.
+- Keys have no position. In a window with a number pad, such as Calculator, the cursor moves to the button for each key. Elsewhere it stays where it is.
 - It is feedback only. Its animation never proves that a click worked.
 
 ## Staying out of the way
