@@ -91,6 +91,8 @@ def _call_once(tool: str, payload: dict) -> dict:
         out = None
     if isinstance(out, dict) and (r.returncode == 0 or out.get("status") == "refused"):
         return out
+    if "permissions_pending" in r.stderr + r.stdout:
+        raise RuntimeError("CuaDriver is missing a macOS permission. Run `cmm permissions` and tell the user")
     raise RuntimeError(f"{tool} failed: {(r.stderr or r.stdout).strip()[:1500]}")
 
 
@@ -194,40 +196,25 @@ def show(value) -> None:
 
 
 def cmd_status(_a) -> None:
-    show(call("check_permissions"))
-
-
-PERMISSIONS = {
-    "accessibility": ("Accessibility", "Privacy_Accessibility"),
-    "screen_recording": ("Screen & System Audio Recording", "Privacy_ScreenCapture"),
-}
+    r = run(["cua-driver", "permissions", "status", "--json"])
+    try:
+        show(json.loads(r.stdout))
+    except json.JSONDecodeError:
+        raise RuntimeError(f"No status from CuaDriver: {(r.stderr or r.stdout).strip()[:500]}") from None
 
 
 def cmd_permissions(a) -> None:
-    """Ask macOS for what is missing, one switch at a time, and wait for the user."""
-    def missing() -> list[str]:
-        status = call("check_permissions", {"prompt": False})
-        return [k for k in PERMISSIONS if not status.get(k)]
+    """Let Cua Driver walk the user through its switches, and wait for them.
 
-    deadline, asked = time.time() + a.wait, None
-    while left := missing():
-        name, pane = PERMISSIONS[left[0]]
-        if left[0] != asked:
-            asked = left[0]
-            # Puts CuaDriver in the list, so the user only has to flip the switch.
-            call("check_permissions", {"prompt": True, "probe_direct_capture": False})
-            run(["open", f"x-apple.systempreferences:com.apple.preference.security?{pane}"])
-            print(f"Waiting for the user: turn on CuaDriver under Privacy & Security > {name}", flush=True)
-        if time.time() > deadline:
-            raise RuntimeError(f"{name} is still off for CuaDriver. Ask the user to turn it on, then run this again")
-        time.sleep(1)
-    if asked:
-        # A running app may only see a new permission after it starts again.
-        run(["cua-driver", "stop"])
-        ensure_driver()
-        if missing():
-            raise RuntimeError("macOS has not applied the permission yet. Run this again")
-    print("Ready: CuaDriver has both permissions")
+    Its tool calls are all refused until both are on, so this has to be its own command.
+    """
+    try:
+        # Its text goes straight to the agent, which passes it on to the user.
+        done = subprocess.run(["cua-driver", "permissions", "grant"], env=ENV, stdin=subprocess.DEVNULL, timeout=a.wait)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Still waiting for the user to turn on CuaDriver. Tell them, then run this again") from None
+    if done.returncode != 0:
+        raise RuntimeError("CuaDriver is not ready yet. Follow the advice above, then run this again")
 
 
 def cmd_windows(a) -> None:
@@ -268,13 +255,18 @@ def read_window(session: str, pid: int, window: int, query=None, limit=None, scr
 
 def cmd_inspect(a) -> None:
     res = read_window(a.session, a.pid, a.window, a.query, a.max_elements, a.screenshot)
+    if not res.get("snapshot_id"):
+        raise RuntimeError("The window could not be read. The screen may be locked")
     elements = res.get("elements", [])
     cache = load(a.session)
     same = cache.get("pid") == a.pid and cache.get("window") == a.window
     bounds = window_bounds(elements) or (cache.get("bounds") if same else None)
     # A new read replaces the previous tokens, so the old positions go with them.
     cache.update(pid=a.pid, window=a.window, bounds=bounds, points={})
-    cache["keypad"] = keypad(elements, bounds)
+    if not (a.query or res.get("truncated")):
+        cache["keypad"] = keypad(elements, bounds)
+    elif not same:
+        cache.pop("keypad", None)
     cache.pop("shot", None)
     if res.get("screenshot_width"):
         cache["shot"] = [res["screenshot_width"], res["screenshot_height"]]

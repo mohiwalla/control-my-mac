@@ -13,6 +13,7 @@ Run these on the Mac to be controlled. It needs macOS 14 or later and someone lo
 2. Download and install. Running it again later updates it.
 
    ```bash
+   set -e
    dir="$HOME/.local/share/control-my-mac"
    if [ -d "$dir/.git" ]; then git -C "$dir" pull --ff-only; else git clone https://github.com/mohiwalla/control-my-mac "$dir"; fi
    "$dir/install.sh"
@@ -20,7 +21,7 @@ Run these on the Mac to be controlled. It needs macOS 14 or later and someone lo
 
    If macOS asks to install its command line tools, the user clicks Install. Wait for that to finish, then repeat this step.
 
-3. Ask for the permissions. This opens the right page in System Settings and waits. Tell the user to turn on **CuaDriver** there, for Accessibility and then for Screen Recording. If it times out, run it again.
+3. Ask for the permissions. A small Cua Driver window walks the user through two switches in System Settings: Accessibility, then Screen Recording. Tell the user to follow it and to click Allow if macOS asks about screenshots. If the command times out, run it again.
 
    ```bash
    ~/.local/bin/cmm permissions
@@ -38,7 +39,7 @@ Run these on the Mac to be controlled. It needs macOS 14 or later and someone lo
 
 - Do not grant permissions to the terminal or to the agent's own app. Only CuaDriver needs them.
 - Cua Driver sends anonymous usage data by default. `~/.local/bin/cua-driver telemetry disable` turns that off. Mention it to the user.
-- To remove everything: `~/.local/share/control-my-mac/uninstall.sh`.
+- To remove it: `~/.local/share/control-my-mac/uninstall.sh`. Cua Driver and its permissions stay, because other tools may use them. The script prints the command that removes those too.
 
 ## Optional
 

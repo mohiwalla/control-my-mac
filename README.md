@@ -23,7 +23,7 @@ git clone https://github.com/mohiwalla/control-my-mac ~/.local/share/control-my-
 ~/.local/bin/cmm permissions
 ```
 
-Run the installer again after `git pull` to update. `uninstall.sh` removes it.
+To update, run `git -C ~/.local/share/control-my-mac pull` and then the installer again. `uninstall.sh` removes everything except Cua Driver.
 
 </details>
 

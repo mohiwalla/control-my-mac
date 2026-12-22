@@ -69,5 +69,12 @@ plutil -lint -s "$plist"
 "$driver" stop </dev/null >/dev/null 2>&1 || true
 launchctl bootout "gui/$UID/$label" 2>/dev/null || true
 launchctl bootstrap "gui/$UID" "$plist"
-"$bin/cmm" status >/dev/null
-echo "Installed. Next: $bin/cmm permissions"
+for _ in {1..50}; do
+  if "$driver" status </dev/null 2>/dev/null | grep -qi "daemon is running"; then
+    echo "Installed. Next: $bin/cmm permissions"
+    exit 0
+  fi
+  sleep 0.3
+done
+echo "Everything is installed, but Cua Driver did not start. Is someone logged in to this Mac's desktop?" >&2
+exit 1

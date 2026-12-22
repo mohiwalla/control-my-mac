@@ -18,14 +18,14 @@ jobs:
           ./install.sh
       - name: Check what was installed
         run: |
-          ~/.local/bin/cmm status
-          ~/.local/bin/cmm windows
           cua="$(~/.local/bin/cua-driver --version)"; echo "$cua"; grep -q 0.82.1 <<<"$cua"
           for place in ~/.agents ~/.claude; do cmp skill/SKILL.md "$place/skills/control-my-mac/SKILL.md"; done
-          # Nobody can flip the switches here, so this must stop and name the first one.
-          if ~/.local/bin/cmm status | grep -q '"accessibility":false'; then
-            ! ~/.local/bin/cmm permissions --wait 2 2>err.txt; cat err.txt; grep -q "still off" err.txt
-          fi
+          # Nobody can flip the switches here. Each command must stop and say what to do.
+          ~/.local/bin/cua-driver status || true
+          ~/.local/bin/cmm windows 2>windows.txt || true; cat windows.txt
+          grep -q "cmm permissions" windows.txt
+          ~/.local/bin/cmm permissions --wait 15 2>grant.txt || true; cat grant.txt
+          grep -q "run this again" grant.txt
       - name: Update, then remove
         run: |
           ./install.sh
