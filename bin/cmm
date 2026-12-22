@@ -161,6 +161,15 @@ def watch_switch(pid: int) -> None:
         print(f"[cursor] {e}", file=sys.stderr)
 
 
+def hold_front(pid: int) -> None:
+    """Hand the screen back if this app jumps forward in the next 2.5 seconds."""
+    p = subprocess.Popen(
+        ["cmm-cursor", "hold", "--pid", str(pid)], env=ENV, start_new_session=True, text=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    p.stdout.readline()  # It is watching now.
+
+
 # --- native apps ----------------------------------------------------------
 
 
@@ -406,6 +415,7 @@ def cmd_web_new(a) -> None:
     buttons = [e for e in res.get("elements", []) if e.get("role") == "AXButton" and e.get("label") == "New Tab"]
     if len(buttons) != 1:
         raise RuntimeError("Could not find Chrome's New Tab button. The screen may be locked")
+    hold_front(web["pid"])
     call("click", {"element_token": buttons[0]["element_token"], "session": a.session, "delivery_mode": "background"})
     # A new tab always shows first, so put the user's back.
     deadline = time.time() + 5

@@ -103,6 +103,13 @@ import AppKit
         _ = set(&target, 0, 0)
     }
 
+    /// Bring an app forward with its windows. Needs no permission.
+    static func bringForward(_ pid: Int32) {
+        typealias SetFront = @convention(c) (UnsafeMutableRawPointer, UInt32, UInt32) -> Int32
+        guard var target = serial(of: pid), let set = symbol("_SLPSSetFrontProcessWithOptions", skyLight, as: SetFront.self) else { return }
+        _ = set(&target, 0, 0)
+    }
+
     /// The app's front window when another app's normal window is above it.
     static func buriedWindow(of pid: Int32) -> Int? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -115,5 +122,36 @@ import AppKit
         func owned(_ w: [String: Any]) -> Bool { w[kCGWindowOwnerPID as String] as? Int32 == pid }
         guard let first = normal.first, !owned(first) else { return nil }
         return normal.first(where: owned)?[kCGWindowNumber as String] as? Int
+    }
+}
+
+/// Keeps the user's app in front while an agent opens a Chrome tab. Chrome brings itself
+/// forward for every way of opening one (link, New Tab button, Cmd+T).
+/// Prints "ready" once it is watching.
+@MainActor enum FrontHold {
+    static func run(pid: Int32, seconds: Double) {
+        guard let previous = NSWorkspace.shared.frontmostApplication?.processIdentifier, previous != pid,
+              RaiseWatch.isFront(previous) else {
+            print("ready")
+            return
+        }
+        print("ready")
+        fflush(stdout)
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if RaiseWatch.isFront(pid) {
+                // A key or mouse press just before means the user switched here. Leave them.
+                if userPressedRecently() { return }
+                RaiseWatch.bringForward(previous)
+            }
+            usleep(4_000)
+        }
+    }
+
+    static func userPressedRecently() -> Bool {
+        // Hardware events only, so the driver's own input does not count.
+        [CGEventType.keyDown, .flagsChanged, .leftMouseDown, .leftMouseUp].contains {
+            CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < 0.5
+        }
     }
 }

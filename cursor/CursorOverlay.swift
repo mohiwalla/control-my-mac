@@ -354,7 +354,7 @@ enum CursorCLI {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
             guard let cmd = args.first else {
-                throw CursorError("Usage: cmm-cursor {show|finish|watch|--daemon} --session <id> [--pid <pid> --window <wid> --x <x> --y <y> --click]")
+                throw CursorError("Usage: cmm-cursor {show|finish|watch|hold|--daemon} --session <id> [--pid <pid> --window <wid> --x <x> --y <y> --click]")
             }
 
             func opt(_ name: String) -> String? {
@@ -365,6 +365,12 @@ enum CursorCLI {
             if cmd == "watch" {
                 guard let pid = opt("--pid").flatMap(Int32.init) else { throw CursorError("watch requires --pid") }
                 try MainActor.assumeIsolated { try RaiseWatch.run(pid: pid) }
+                return
+            }
+
+            if cmd == "hold" {
+                guard let pid = opt("--pid").flatMap(Int32.init) else { throw CursorError("hold requires --pid") }
+                MainActor.assumeIsolated { FrontHold.run(pid: pid, seconds: 2.5) }
                 return
             }
 

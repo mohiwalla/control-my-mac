@@ -63,7 +63,7 @@ class Cmm(unittest.TestCase):
 
     def cursor(self):
         log = [json.loads(l) for l in (self.home / "log").read_text().splitlines()]
-        return [a for n, a, _ in log if n == "cmm-cursor" and a[0] != "watch"]
+        return [a for n, a, _ in log if n == "cmm-cursor" and a[0] not in ("watch", "hold")]
 
     def inspect(self):
         r = self.cmm("inspect", "--pid", "5", "--window", "9")
