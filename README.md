@@ -1,21 +1,42 @@
 # Control My Mac
 
-Control My Mac aims to let an agent operate apps in your signed-in Mac session through one command-line interface. You should be able to watch the agent work without giving up your mouse for routine tasks.
+Let an agent operate apps in your signed-in Mac session from one command line. You watch its cursor work while you keep your own mouse, keyboard and front window.
 
-**Project status** — Design and test planning. There is no installable app yet.
+[Cua Driver](https://github.com/trycua/cua) sends the input and holds the macOS permissions. This project adds the `cmm` command, the cursor and the settings that keep agents out of your way.
 
-## How it should work
+## Install
 
-1. Install one native Swift app on the Mac and grant it the macOS permissions it needs.
-2. Run the CLI on that Mac, either locally or through an SSH connection you already trust.
-3. Choose a window. The agent can inspect its controls, point to a target, click and enter text. Its cursor stays with that window.
-4. Verify what changed. If the result of a click is uncertain, the CLI should say so before the agent tries again.
+On the Mac, install Cua Driver and the Xcode command line tools, then:
 
-The app should work in the background when possible and bring a window forward when needed. Taking over the system pointer or keyboard is a separate, explicit choice.
+```bash
+./install.sh
+```
 
-The planned implementation uses Apple frameworks and system tools, with no third-party runtime dependencies. It requires no cloud service, agent-specific integration or new network listener.
+Allow **CuaDriver** under Privacy & Security for both Accessibility and Screen Recording. Nothing else needs a grant, including SSH.
 
-Read the [design and test plan](docs/design.md) for the first milestone and known limits.
+To let agents use pages in your running Chrome, install with `./install.sh --signed-in-chrome`. Any program running as you can then ask Cua Driver for access to your logged-in pages, and Chrome asks you to approve the first connection.
+
+To use the Mac from another machine that can already SSH to it, install `bin/cmm-remote` there as `cmm`. Set `CMM_HOST` if the SSH host is not called `mac`.
+
+## Use
+
+```bash
+cmm windows --app Calculator
+cmm inspect --pid 501 --window 1234
+cmm click --token s1:4
+cmm finish
+```
+
+`cmm web` does the same for Chrome pages, including tabs you are not looking at. [The agent skill](skill/SKILL.md) describes the full workflow.
+
+## Test
+
+```bash
+python3 -m unittest discover -s tests   # anywhere
+python3 tests/mac/live.py               # on the Mac, with real windows
+```
+
+Read [how it works and what it cannot do](docs/design.md).
 
 ## License
 

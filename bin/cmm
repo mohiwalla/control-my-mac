@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""cmm: control apps on this Mac without taking over the mouse, keyboard or screen.
+
+Cua Driver performs the input and holds the macOS permissions. cmm-cursor draws
+the agent's cursor on the window being controlled. Run `cmm <command> --help`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+HOME = pathlib.Path.home()
+CACHE_DIR = HOME / ".cache" / "control-my-mac" / "sessions"
+LAUNCH_LABEL = "io.controlmymac.cuadriver"
+LAUNCH_AGENT = HOME / "Library" / "LaunchAgents" / f"{LAUNCH_LABEL}.plist"
+ENV = {**os.environ, "PATH": f"{HOME / '.local' / 'bin'}:{os.environ.get('PATH', '')}"}
+
+
+class Refused(RuntimeError):
+    """The driver declined the call. Nothing should be retried blindly."""
+
+    def __init__(self, tool: str, code: str, message: str):
+        super().__init__(f"{tool} refused ({code}): {message}")
+        self.code = code
+
+
+# --- driver ---------------------------------------------------------------
+
+
+def run(cmd: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+    # The driver waits on an open stdin, so it always gets one that ends.
+    return subprocess.run(cmd, text=True, capture_output=True, env=ENV, input=stdin or "")
+
+
+def driver_running() -> bool:
+    r = run(["cua-driver", "status"])
+    return r.returncode == 0 and "daemon is running" in r.stdout.lower()
+
+
+def ensure_driver() -> None:
+    if driver_running():
+        return
+    # The LaunchAgent owns the driver's flags, so start it the same way every time.
+    started = LAUNCH_AGENT.exists() and run(
+        ["launchctl", "kickstart", f"gui/{os.getuid()}/{LAUNCH_LABEL}"]
+    ).returncode == 0
+    if not started:
+        # Same flags as install.sh, which explains them.
+        run([
+            "open", "--env", "CUA_DRIVER_DISABLE_KEY_FOCUS_GUARD=1",
+            "--env", "CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS=150",
+            "-g", "-a", "/Applications/CuaDriver.app", "--args", "serve", "--no-overlay",
+        ])
+    for _ in range(40):
+        time.sleep(0.2)
+        if driver_running():
+            return
+    raise RuntimeError("CuaDriver.app did not start. Is it installed, and is someone logged in to this Mac?")
+
+
+def call(tool: str, payload: dict | None = None) -> dict:
+    payload = payload or {}
+    out = _call_once(tool, payload)
+    if refusal_code(out) == "session_ended" and payload.get("session"):
+        # Refused before any input was sent, so a second call cannot repeat an action.
+        _call_once("start_session", {"session": payload["session"]})
+        out = _call_once(tool, payload)
+    if out.get("status") == "refused":
+        info = out.get("refusal") or {}
+        raise Refused(tool, info.get("code", "unknown"), info.get("message", json.dumps(out)))
+    return out
+
+
+def refusal_code(out: dict) -> str | None:
+    return (out.get("refusal") or {}).get("code") if out.get("status") == "refused" else None
+
+
+def _call_once(tool: str, payload: dict) -> dict:
+    # Arguments go through stdin so typed text never shows up in the process list.
+    r = run(["cua-driver", "call", tool], json.dumps(payload))
+    try:
+        out = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        out = None
+    if isinstance(out, dict) and (r.returncode == 0 or out.get("status") == "refused"):
+        return out
+    raise RuntimeError(f"{tool} failed: {(r.stderr or r.stdout).strip()[:1500]}")
+
+
+# --- session cache --------------------------------------------------------
+
+
+def session_name(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}", value):
+        raise argparse.ArgumentTypeError("use 1-64 letters, digits, dots, dashes or underscores")
+    return value
+
+
+def session_file(session: str) -> pathlib.Path:
+    CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return CACHE_DIR / f"{session}.json"
+
+
+def load(session: str) -> dict:
+    try:
+        return json.loads(session_file(session).read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save(session: str, data: dict) -> None:
+    session_file(session).write_text(json.dumps(data))
+
+
+# --- cursor ---------------------------------------------------------------
+
+
+def relative(frame: dict, bounds: dict) -> list[float]:
+    """Centre of a screen frame as a fraction of its window, so it survives the window moving."""
+    return [
+        (frame["x"] + frame["w"] / 2 - bounds["x"]) / bounds["width"],
+        (frame["y"] + frame["h"] / 2 - bounds["y"]) / bounds["height"],
+    ]
+
+
+def window_bounds(elements: list[dict]) -> dict | None:
+    for el in elements:
+        f = el.get("frame")
+        if el.get("role") == "AXWindow" and f and f["w"] > 1 and f["h"] > 1:
+            return {"x": f["x"], "y": f["y"], "width": f["w"], "height": f["h"]}
+    return None
+
+
+def cursor(session: str, pid: int, window: int, at: list[float] | None = None, click: bool = False) -> None:
+    """Move the visible cursor. It is feedback only: a failure here never blocks the action."""
+    cmd = ["cmm-cursor", "show", "--session", session, "--pid", str(pid), "--window", str(window)]
+    if at:
+        cmd += ["--nx", f"{at[0]:.6f}", "--ny", f"{at[1]:.6f}"]
+    if click:
+        cmd.append("--click")
+    r = run(cmd)
+    if r.returncode != 0:
+        print(f"[cursor] {r.stderr.strip()}", file=sys.stderr)
+
+
+# --- native apps ----------------------------------------------------------
+
+
+def show(value) -> None:
+    print(json.dumps(value, separators=(",", ":"), ensure_ascii=False))
+
+
+def cmd_status(_a) -> None:
+    show(call("check_permissions"))
+
+
+def cmd_windows(a) -> None:
+    payload = {k: v for k, v in (("pid", a.pid), ("on_screen_only", a.on_screen or None)) if v is not None}
+    for w in call("list_windows", payload).get("windows", []):
+        if a.app and a.app.lower() not in w["app_name"].lower():
+            continue
+        b = w["bounds"]
+        if w.get("layer") or b["width"] <= 1:
+            continue
+        state = "" if w.get("is_on_screen") else " (not on screen)"
+        print(f"pid={w['pid']} window={w['window_id']} {w['app_name']}: {w['title']!r} {b['width']:.0f}x{b['height']:.0f}{state}")
+
+
+def cmd_launch(a) -> None:
+    out = call("launch_app", {"name": a.app, "session": a.session})
+    show({k: out[k] for k in ("pid", "name", "launch_state", "self_activation_suppressed") if k in out})
+    cmd_windows(argparse.Namespace(app=None, pid=out.get("pid"), on_screen=False))
+
+
+def cmd_focus(a) -> None:
+    show(call("bring_to_front", {"pid": a.pid, "window_id": a.window, "session": a.session}))
+    cursor(a.session, a.pid, a.window)
+
+
+def read_window(session: str, pid: int, window: int, query=None, limit=None, screenshot=None) -> dict:
+    payload = {"pid": pid, "window_id": window, "session": session, "tree_format": "both"}
+    if query:
+        payload["query"] = query
+    if limit:
+        payload["max_elements"] = limit
+    if screenshot:
+        payload["screenshot_out_file"] = screenshot
+    else:
+        payload["include_screenshot"] = False
+    return call("get_window_state", payload)
+
+
+def cmd_inspect(a) -> None:
+    res = read_window(a.session, a.pid, a.window, a.query, a.max_elements, a.screenshot)
+    elements = res.get("elements", [])
+    cache = load(a.session)
+    same = cache.get("pid") == a.pid and cache.get("window") == a.window
+    bounds = window_bounds(elements) or (cache.get("bounds") if same else None)
+    # A new read replaces the previous tokens, so the old positions go with them.
+    cache.update(pid=a.pid, window=a.window, bounds=bounds, points={})
+    cache.pop("shot", None)
+    if res.get("screenshot_width"):
+        cache["shot"] = [res["screenshot_width"], res["screenshot_height"]]
+    if bounds:
+        cache["points"] = {
+            el["element_token"]: relative(el["frame"], bounds)
+            for el in elements
+            if el.get("element_token") and el.get("frame")
+        }
+    save(a.session, cache)
+    cursor(a.session, a.pid, a.window)
+    if a.json:
+        show(res)
+        return
+    print(f"window={a.window} pid={a.pid} title={res.get('window_title')!r} snapshot={res.get('snapshot_id')}")
+    print(f'Use row [N] as --token {res.get("snapshot_id")}:N')
+    if res.get("truncated"):
+        print("Partial tree: narrow it with --query or raise --max-elements")
+    if a.screenshot:
+        print(f"screenshot={a.screenshot} {res.get('screenshot_width')}x{res.get('screenshot_height')}")
+    print(res.get("tree_markdown", "").strip())
+
+
+def target(a) -> tuple[dict, int | None, int | None, list[float] | None]:
+    """Driver arguments plus where the cursor should go."""
+    cache = load(a.session)
+    pid, window = a.pid or cache.get("pid"), a.window or cache.get("window")
+    x, y = getattr(a, "x", None), getattr(a, "y", None)
+    if a.token:
+        return {"element_token": a.token}, pid, window, cache.get("points", {}).get(a.token)
+    if not (pid and window):
+        raise RuntimeError("Run `cmm inspect` first, or pass --token, or --pid and --window")
+    args = {"pid": pid, "window_id": window}
+    if (x is None) != (y is None):
+        raise RuntimeError("Pass both --x and --y")
+    if x is None:
+        return args, pid, window, None
+    shot = cache.get("shot")
+    return {**args, "x": x, "y": y}, pid, window, [x / shot[0], y / shot[1]] if shot else None
+
+
+def act(a, tool: str, extra: dict, click: bool = False) -> None:
+    args, pid, window, at = target(a)
+    if pid and window:
+        cursor(a.session, pid, window, at, click)
+    show(call(tool, {**args, **extra, "session": a.session}))
+
+
+def cmd_click(a) -> None:
+    if not a.token and a.x is None:
+        raise RuntimeError("click needs --token, or --x and --y from a screenshot")
+    extra = {"delivery_mode": a.mode}
+    if a.count > 1:
+        extra["count"] = a.count
+    act(a, "click", extra, click=True)
+
+
+def text_of(a) -> str:
+    return sys.stdin.read() if a.text == "-" else a.text
+
+
+def cmd_set_value(a) -> None:
+    act(a, "set_value", {"value": text_of(a)}, click=True)
+
+
+def cmd_type(a) -> None:
+    act(a, "type_text", {"text": text_of(a)})
+
+
+def cmd_key(a) -> None:
+    keys = a.keys.lower().split("+")
+    if len(keys) > 1:
+        act(a, "hotkey", {"keys": keys})
+    else:
+        act(a, "press_key", {"key": keys[0]})
+
+
+def cmd_scroll(a) -> None:
+    act(a, "scroll", {"direction": a.direction, "amount": a.amount})
+
+
+def cmd_finish(a) -> None:
+    run(["cmm-cursor", "finish", "--session", a.session])
+    try:
+        call("end_session", {"session": a.session})
+    finally:
+        session_file(a.session).unlink(missing_ok=True)
+    show({"finished": a.session})
+
+
+def cmd_raw(a) -> None:
+    show(call(a.tool, json.loads(a.json) if a.json else {}))
+
+
+# --- pages in the user's Chrome -------------------------------------------
+
+
+def bind(session: str, pid: int, window: int) -> dict:
+    res = call("get_browser_state", {"pid": pid, "window_id": window, "session": session})
+    if not res.get("mutation_allowed"):
+        raise RuntimeError("Could not match this window to one exact browser window, so nothing will act on it")
+    cache = load(session)
+    cache["web"] = {"pid": pid, "window": window, "target": res["target_id"], "tabs": res["tabs"], "refs": {}}
+    save(session, cache)
+    return cache["web"]
+
+
+def print_tabs(web: dict) -> None:
+    for i, t in enumerate(web["tabs"]):
+        print(f"tab {i}{' (selected)' if t.get('active') else ''} {t.get('title')!r} {t.get('url')}")
+
+
+def cmd_web_attach(a) -> None:
+    try:
+        print_tabs(bind(a.session, a.pid, a.window))
+        return
+    except Refused as ex:
+        if ex.code not in ("browser_consent_required", "browser_requires_setup"):
+            raise
+    try:
+        call("browser_prepare", {
+            "pid": a.pid,
+            "window_id": a.window,
+            "session": a.session,
+            "strategy": {"kind": "existing_profile"},
+            "delivery_mode": "foreground" if a.foreground else "background",
+        })
+    except Refused as ex:
+        if ex.code == "background_unavailable":
+            raise RuntimeError(
+                "Chrome must come to the front once to ask its owner to allow this. "
+                "Ask the user first, then repeat with --foreground."
+            ) from ex
+        raise
+    print_tabs(bind(a.session, a.pid, a.window))
+
+
+def tab_args(a) -> tuple[dict, dict]:
+    web = load(a.session).get("web")
+    if not web:
+        raise RuntimeError("Run `cmm web attach` first")
+    if not 0 <= a.tab < len(web["tabs"]):
+        raise RuntimeError(f"No tab {a.tab}. Run `cmm web tabs`")
+    return web, {"target_id": web["target"], "tab_id": web["tabs"][a.tab]["tab_id"], "session": a.session}
+
+
+def cmd_web_tabs(a) -> None:
+    web = load(a.session).get("web")
+    if not web:
+        raise RuntimeError("Run `cmm web attach` first")
+    print_tabs(bind(a.session, web["pid"], web["window"]))
+
+
+def cmd_web_read(a) -> None:
+    web, args = tab_args(a)
+    payload = {**args, "snapshot_format": "semantic_v2"}
+    if a.query:
+        payload["query"] = a.query
+    if a.more:
+        payload["continuation"] = a.more
+    res = call("get_browser_state", payload)
+    refs = res.get("refs", [])
+    cache = load(a.session)
+    page = res.get("page", {})
+    cache["web"]["refs"][str(a.tab)] = {
+        "title": page.get("title"),
+        "names": {r["ref"]: r.get("name") for r in refs},
+    }
+    save(a.session, cache)
+    print(f"{page.get('title')!r} {page.get('url')}")
+    print(res.get("outline", ""))
+    print("--- controls")
+    for r in refs:
+        value = f" = {r['value']!r}" if r.get("value") else ""
+        where = "" if r.get("visibility") == "in_viewport" else f" ({r.get('visibility')})"
+        print(f"{r['ref']} {r['role']} {r.get('name')!r}{value} [{','.join(r['actions'])}]{where}")
+    more = (res.get("snapshot") or {}).get("continuation")
+    if more:
+        print(f"More: --more {more}")
+
+
+def page_cursor(a, web: dict, click: bool) -> None:
+    """Point at a page control when its tab is the one on screen.
+
+    The driver does not report where a control is, so find the only element with
+    the same name in the window. With no unique match, leave the cursor alone
+    instead of pointing at the wrong thing.
+    """
+    known = web["refs"].get(str(a.tab), {})
+    name = known.get("names", {}).get(getattr(a, "ref", None))
+    if not name or not known.get("title"):
+        return
+    try:
+        res = read_window(a.session, web["pid"], web["window"], query=name.split("|")[0][:80])
+    except RuntimeError:
+        return
+    if not (res.get("window_title") or "").startswith(known["title"]):
+        return  # Another tab is showing.
+    elements = res.get("elements", [])
+    bounds = window_bounds(elements)
+    hits = [e for e in elements if e.get("frame") and e.get("label") == name and e["role"] != "AXWindow"]
+    if bounds and len(hits) == 1:
+        cursor(a.session, web["pid"], web["window"], relative(hits[0]["frame"], bounds), click)
+
+
+def web_act(a, tool: str, extra: dict, click: bool = False) -> None:
+    web, args = tab_args(a)
+    page_cursor(a, web, click)
+    show(call(tool, {**args, **extra}))
+
+
+def cmd_web_goto(a) -> None:
+    web_act(a, "browser_navigate", {"url": a.url})
+
+
+def cmd_web_click(a) -> None:
+    web_act(a, "browser_click", {"ref": a.ref}, click=True)
+
+
+def cmd_web_type(a) -> None:
+    web_act(a, "browser_type", {"ref": a.ref, "text": text_of(a), "replace": a.replace}, click=True)
+
+
+def cmd_web_select(a) -> None:
+    web_act(a, "browser_select", {"ref": a.ref, "label": a.label}, click=True)
+
+
+def cmd_web_scroll(a) -> None:
+    web_act(a, "browser_pointer", {"ref": a.ref, "action": "scroll", "delta_y": a.pixels})
+
+
+def cmd_web_shot(a) -> None:
+    _, args = tab_args(a)
+    path = pathlib.Path(a.path).expanduser().resolve()
+    r = run(
+        ["cua-driver", "call", "get_browser_state", "--screenshot-out-file", str(path)],
+        json.dumps({**args, "include_snapshot": False, "include_screenshot": True}),
+    )
+    if r.returncode != 0 or not path.exists():
+        raise RuntimeError(f"screenshot failed: {(r.stderr or r.stdout).strip()[:800]}")
+    print(path)
+
+
+# --- command line ---------------------------------------------------------
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="cmm", description="Control apps on this Mac in the background.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    default = os.environ.get("CMM_SESSION", "default")
+
+    def add(group, name, func, text, session=True):
+        s = group.add_parser(name, help=text, description=text)
+        s.set_defaults(func=func)
+        if session:
+            s.add_argument("--session", type=session_name, default=session_name(default))
+        return s
+
+    def where(s, required=False, token=True):
+        s.add_argument("--pid", type=int, required=required)
+        s.add_argument("--window", type=int, required=required)
+        if token:
+            s.add_argument("--token", help="row from `cmm inspect`")
+
+    add(sub, "status", cmd_status, "check macOS permissions", session=False)
+    s = add(sub, "windows", cmd_windows, "list windows", session=False)
+    s.add_argument("--app")
+    s.add_argument("--pid", type=int)
+    s.add_argument("--on-screen", action="store_true")
+    s = add(sub, "launch", cmd_launch, "open an app in the background")
+    s.add_argument("app")
+    where(add(sub, "focus", cmd_focus, "bring a window to the front (interrupts the user)"), True, token=False)
+    s = add(sub, "inspect", cmd_inspect, "read a window's controls")
+    where(s, True, token=False)
+    s.add_argument("--query", help="only rows containing this text")
+    s.add_argument("--max-elements", type=int)
+    s.add_argument("--screenshot", metavar="PATH")
+    s.add_argument("--json", action="store_true")
+    s = add(sub, "click", cmd_click, "click a control or a screenshot pixel")
+    where(s)
+    s.add_argument("--x", type=float)
+    s.add_argument("--y", type=float)
+    s.add_argument("--count", type=int, default=1)
+    s.add_argument("--mode", choices=["background", "foreground"], default="background")
+    s = add(sub, "set-value", cmd_set_value, "replace a field's value")
+    where(s)
+    s.add_argument("--text", "--value", required=True, help="'-' reads it from stdin")
+    s = add(sub, "type", cmd_type, "type text")
+    where(s)
+    s.add_argument("--text", required=True, help="'-' reads it from stdin")
+    s = add(sub, "key", cmd_key, "press a key or shortcut, such as return or cmd+s")
+    where(s)
+    s.add_argument("keys")
+    s = add(sub, "scroll", cmd_scroll, "scroll a window or control")
+    where(s)
+    s.add_argument("direction", choices=["up", "down", "left", "right"])
+    s.add_argument("--amount", type=int, default=3)
+    add(sub, "finish", cmd_finish, "end the session and remove the cursor")
+    s = add(sub, "raw", cmd_raw, "call a driver tool directly", session=False)
+    s.add_argument("tool")
+    s.add_argument("json", nargs="?")
+
+    web = sub.add_parser("web", help="act on pages in the user's Chrome, including unselected tabs")
+    websub = web.add_subparsers(dest="web_cmd", required=True)
+    s = add(websub, "attach", cmd_web_attach, "connect to a Chrome window and list its tabs")
+    where(s, True, token=False)
+    s.add_argument("--foreground", action="store_true", help="let Chrome come forward to ask for approval")
+    add(websub, "tabs", cmd_web_tabs, "list tabs again")
+
+    def tab(name, func, text, ref=False):
+        s = add(websub, name, func, text)
+        s.add_argument("--tab", type=int, required=True)
+        if ref:
+            s.add_argument("--ref", required=True, help="control from the latest `cmm web read`")
+        return s
+
+    s = tab("read", cmd_web_read, "read a page and its controls")
+    s.add_argument("--query")
+    s.add_argument("--more", metavar="CONTINUATION")
+    tab("goto", cmd_web_goto, "open a URL in a tab").add_argument("url")
+    tab("click", cmd_web_click, "click a control", ref=True)
+    s = tab("type", cmd_web_type, "type into a field", ref=True)
+    s.add_argument("--text", required=True, help="'-' reads it from stdin")
+    s.add_argument("--replace", action="store_true")
+    tab("select", cmd_web_select, "choose an option in a native select", ref=True).add_argument("--label", required=True)
+    tab("scroll", cmd_web_scroll, "scroll a container", ref=True).add_argument("--pixels", type=int, default=600)
+    tab("screenshot", cmd_web_shot, "save an image of a tab").add_argument("path")
+    return p
+
+
+def main() -> int:
+    a = parser().parse_args()
+    try:
+        ensure_driver()
+        a.func(a)
+        return 0
+    except (RuntimeError, OSError, ValueError, KeyError) as ex:
+        print(f"cmm: {ex}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
