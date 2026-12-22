@@ -6,5 +6,8 @@ Read [the project overview](README.md) and [the design and test plan](docs/desig
 - Prefer background control. A focus change and a takeover of the user's pointer or keyboard are distinct operations.
 - Keep the cursor scoped to the target window. A globally floating cursor can appear over unrelated work.
 - Verify effects in the target app. Never turn an uncertain result into an automatic second click.
-- Use Apple frameworks and system tools. Keep the public build independent of personal installations, profiles, private assets and machine names.
+- Cua Driver is the engine. Keep our own code to Apple frameworks, system tools and the Python standard library. Keep the public build independent of personal installations, profiles, private assets and machine names.
 - Keep private research, transcripts and screenshots out of Git, distribution archives and public issue reports. Use original or appropriately licensed artwork.
+- Keep the driver settings in `install.sh` and the fallback in `bin/cmm` the same. Without them the driver undoes the user's own app switches.
+- Run `python3 -m unittest discover -s tests` anywhere and `python3 tests/mac/live.py` on the Mac. The live run switches apps, so it waits until the user pauses.
+- Keep `cmm-cursor watch` starting before each click, and keep it running after `finish`. Without it, a user who switches to an app the agent clicked in gets its keyboard but not its window. Raising the window directly is not enough: it comes up without the keyboard.
