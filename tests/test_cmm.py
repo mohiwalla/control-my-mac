@@ -59,7 +59,7 @@ class Cmm(unittest.TestCase):
 
     def calls(self, tool):
         log = [json.loads(l) for l in (self.home / "log").read_text().splitlines()]
-        return [json.loads(i) for n, a, i in log if n == "cua-driver" and a[1] == tool]
+        return [json.loads(i) for n, a, i in log if n == "cua-driver" and a[0] == "call" and a[1] == tool]
 
     def cursor(self):
         log = [json.loads(l) for l in (self.home / "log").read_text().splitlines()]
@@ -88,9 +88,45 @@ class Cmm(unittest.TestCase):
             time.sleep(0.05)
         self.fail("no watcher was started")
 
+    def test_missing_permission_points_to_the_command_that_asks(self):
+        driver = self.home / ".local/bin/cua-driver"
+        driver.write_text(FAKE.replace(
+            'stdin = sys.stdin.read()',
+            'if sys.argv[1] == "call":\n    sys.exit("permissions_pending: permission is still pending")\n'
+            'if sys.argv[1:] == ["permissions", "grant"]:\n    import time; time.sleep(float(os.environ["USER_TAKES"])); sys.exit()\n'
+            'stdin = sys.stdin.read()'))
+        r = self.cmm("windows")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cmm permissions", r.stderr)
+        os.environ["USER_TAKES"] = "0"
+        self.addCleanup(os.environ.pop, "USER_TAKES")
+        self.assertEqual(self.cmm("permissions").returncode, 0)
+        os.environ["USER_TAKES"] = "20"
+        r = self.cmm("permissions", "--wait", "1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("run this again", r.stderr)
+
     def test_unknown_control_leaves_the_cursor_where_it_is(self):
         self.inspect()
         self.cmm("click", "--token", "s0:7")
+        self.assertNotIn("--nx", self.cursor()[-1])
+
+    def test_keys_point_at_the_matching_button_of_a_keypad(self):
+        def window(labels):
+            return {**WINDOW, "elements": WINDOW["elements"][:1] + [
+                {"role": "AXButton", "label": l, "frame": {"x": 100 + 10 * i, "y": 140, "w": 10, "h": 10}}
+                for i, l in enumerate(labels)]}
+        self.replies({"get_window_state": [window([*"0123456789", "Clear"])]})
+        for key, nx in (("3", "0.175000"), ("escape", "0.525000")):
+            self.assertEqual(self.cmm("key", "--pid", "5", "--window", "9", key).returncode, 0)
+            shown = self.cursor()[-1]
+            self.assertEqual(shown[shown.index("--nx") + 1], nx)
+            self.assertIn("--click", shown)
+        self.assertEqual(len(self.calls("get_window_state")), 1)
+        self.assertEqual([c["key"] for c in self.calls("press_key")], ["3", "escape"])
+        # A Delete button without a number pad has nothing to do with the delete key.
+        self.replies({"get_window_state": [window(["Delete"])]})
+        self.cmm("key", "--session", "mail", "--pid", "5", "--window", "9", "delete")
         self.assertNotIn("--nx", self.cursor()[-1])
 
     def test_refusal_is_an_error_and_is_not_retried(self):

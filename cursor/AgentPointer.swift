@@ -14,6 +14,7 @@ import AppKit
     var viewport = SIMD2<Double>(1440, 900)
     private var target: SIMD2<Double>?
     var persistent = false
+    var isShown: Bool { arrow.opacity > 0 }
 
     func resizeViewport(to size: SIMD2<Double>) {
         if let target { self.target = target / viewport * size }

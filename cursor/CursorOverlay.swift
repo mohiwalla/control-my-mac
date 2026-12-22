@@ -304,7 +304,10 @@ struct CursorSession {
             }
 
             place(bounds, window: event.window, owner: event.owner)
-            let delay = pointer.move(to: lastNormalized)
+            // Without a position there is nothing to point at. Moving anyway would replay the
+            // landing wiggle on every key an agent types.
+            let staying = event.nx == nil && event.x == nil && !switchedWindow && pointer.isShown
+            let delay = staying ? 0 : pointer.move(to: lastNormalized)
             CATransaction.flush()
 
             // Extra slight pause only on initial window switch so appear fade settles cleanly.

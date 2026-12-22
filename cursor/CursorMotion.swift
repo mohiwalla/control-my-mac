@@ -13,8 +13,16 @@ private struct Cubic {
     init(_ a: V, _ b: V, _ c: V, _ d: V) { self.a = a; self.b = b; self.c = c; self.d = d }
     func sample(_ t: Double) -> (V, V) {
         let u = 1 - t
-        let point = a * (u * u * u) + b * (3 * u * u * t) + c * (3 * u * t * t) + d * (t * t * t)
-        let tangent = (b - a) * (3 * u * u) + (c - b) * (6 * u * t) + (d - c) * (3 * t * t)
+        // In small typed steps: older Swift compilers give up on the one-line form.
+        let w0: Double = u * u * u, w1: Double = 3 * u * u * t, w2: Double = 3 * u * t * t, w3: Double = t * t * t
+        var point: V = a * w0
+        point += b * w1
+        point += c * w2
+        point += d * w3
+        let s0: Double = 3 * u * u, s1: Double = 6 * u * t, s2: Double = 3 * t * t
+        var tangent: V = (b - a) * s0
+        tangent += (c - b) * s1
+        tangent += (d - c) * s2
         return (point, tangent)
     }
 }

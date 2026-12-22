@@ -1,0 +1,48 @@
+# Control My Mac
+
+> Lets an agent use the apps on a Mac in the background, with its own visible cursor, while the user keeps their mouse, keyboard and front window.
+
+You are probably reading this because a user asked you to install it. Do the steps yourself. The user only has to approve what macOS asks for.
+
+## Install
+
+Run these on the Mac to be controlled. It needs macOS 14 or later and someone logged in to its desktop.
+
+1. Tell the user, in a sentence or two, what is about to happen: this installs Cua Driver (https://github.com/trycua/cua), which needs the Accessibility and Screen Recording permissions. Once it has them, any program running as this user can control apps and see the screen through it. Continue unless they object.
+
+2. Download and install. Running it again later updates it.
+
+   ```bash
+   set -e
+   dir="$HOME/.local/share/control-my-mac"
+   if [ -d "$dir/.git" ]; then git -C "$dir" pull --ff-only; else git clone https://github.com/mohiwalla/control-my-mac "$dir"; fi
+   "$dir/install.sh"
+   ```
+
+   If macOS asks to install its command line tools, the user clicks Install. Wait for that to finish, then repeat this step.
+
+3. Ask for the permissions. A small Cua Driver window walks the user through two switches in System Settings: Accessibility, then Screen Recording. Tell the user to follow it and to click Allow if macOS asks about screenshots. If the command times out, run it again.
+
+   ```bash
+   ~/.local/bin/cmm permissions
+   ```
+
+4. Check that it works. This should list open windows.
+
+   ```bash
+   ~/.local/bin/cmm windows --on-screen
+   ```
+
+5. Tell the user it is ready. The installer added a skill called `control-my-mac`, which new agent sessions load by themselves. To use it in this session, read `~/.local/share/control-my-mac/skill/SKILL.md`.
+
+## Good to know
+
+- Do not grant permissions to the terminal or to the agent's own app. Only CuaDriver needs them.
+- Cua Driver sends anonymous usage data by default. `~/.local/bin/cua-driver telemetry disable` turns that off. Mention it to the user.
+- To remove it: `~/.local/share/control-my-mac/uninstall.sh`. Cua Driver and its permissions stay, because other tools may use them. The script prints the command that removes those too.
+
+## Optional
+
+- [Control My Browser](https://raw.githubusercontent.com/mohiwalla/control-my-browser/main/llms.txt): act on pages in the user's signed-in Chrome. It needs more access, so install it only if the user asks for it.
+- [Use the Mac from another computer](https://github.com/mohiwalla/control-my-mac#from-another-computer)
+- [How it works and its limits](https://raw.githubusercontent.com/mohiwalla/control-my-mac/main/docs/design.md)

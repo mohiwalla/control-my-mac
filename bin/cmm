@@ -91,6 +91,8 @@ def _call_once(tool: str, payload: dict) -> dict:
         out = None
     if isinstance(out, dict) and (r.returncode == 0 or out.get("status") == "refused"):
         return out
+    if "permissions_pending" in r.stderr + r.stdout:
+        raise RuntimeError("CuaDriver is missing a macOS permission. Run `cmm permissions` and tell the user")
     raise RuntimeError(f"{tool} failed: {(r.stderr or r.stdout).strip()[:1500]}")
 
 
@@ -138,6 +140,31 @@ def window_bounds(elements: list[dict]) -> dict | None:
     return None
 
 
+KEY_NAMES = {
+    "escape": ("clear", "all clear"), "delete": ("delete",), "return": ("equals",), "=": ("equals",),
+    ".": ("point", "decimal"), "-": ("subtract", "minus"), "*": ("multiply",), "/": ("divide",), "%": ("percent",),
+}
+
+
+def keypad(elements: list[dict], bounds: dict | None) -> dict[str, list[float]]:
+    """Where each key sits, if the window shows a keypad.
+
+    Only with all ten digits: elsewhere a "Delete" button is not what the delete key presses.
+    """
+    if not bounds:
+        return {}
+    at = {
+        el["label"].lower(): relative(el["frame"], bounds)
+        for el in elements
+        if el.get("role") == "AXButton" and el.get("label") and el.get("frame")
+    }
+    if not all(d in at for d in "0123456789"):
+        return {}
+    keys = {k: at[k] for k in at if len(k) == 1}
+    keys.update({key: at[n] for key, names in KEY_NAMES.items() for n in names if n in at})
+    return keys
+
+
 def cursor(session: str, pid: int, window: int, at: list[float] | None = None, click: bool = False) -> None:
     """Move the visible cursor. It is feedback only: a failure here never blocks the action."""
     cmd = ["cmm-cursor", "show", "--session", session, "--pid", str(pid), "--window", str(window)]
@@ -169,7 +196,25 @@ def show(value) -> None:
 
 
 def cmd_status(_a) -> None:
-    show(call("check_permissions"))
+    r = run(["cua-driver", "permissions", "status", "--json"])
+    try:
+        show(json.loads(r.stdout))
+    except json.JSONDecodeError:
+        raise RuntimeError(f"No status from CuaDriver: {(r.stderr or r.stdout).strip()[:500]}") from None
+
+
+def cmd_permissions(a) -> None:
+    """Let Cua Driver walk the user through its switches, and wait for them.
+
+    Its tool calls are all refused until both are on, so this has to be its own command.
+    """
+    try:
+        # Its text goes straight to the agent, which passes it on to the user.
+        done = subprocess.run(["cua-driver", "permissions", "grant"], env=ENV, stdin=subprocess.DEVNULL, timeout=a.wait)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Still waiting for the user to turn on CuaDriver. Tell them, then run this again") from None
+    if done.returncode != 0:
+        raise RuntimeError("CuaDriver is not ready yet. Follow the advice above, then run this again")
 
 
 def cmd_windows(a) -> None:
@@ -210,12 +255,18 @@ def read_window(session: str, pid: int, window: int, query=None, limit=None, scr
 
 def cmd_inspect(a) -> None:
     res = read_window(a.session, a.pid, a.window, a.query, a.max_elements, a.screenshot)
+    if not res.get("snapshot_id"):
+        raise RuntimeError("The window could not be read. The screen may be locked")
     elements = res.get("elements", [])
     cache = load(a.session)
     same = cache.get("pid") == a.pid and cache.get("window") == a.window
     bounds = window_bounds(elements) or (cache.get("bounds") if same else None)
     # A new read replaces the previous tokens, so the old positions go with them.
     cache.update(pid=a.pid, window=a.window, bounds=bounds, points={})
+    if not (a.query or res.get("truncated")):
+        cache["keypad"] = keypad(elements, bounds)
+    elif not same:
+        cache.pop("keypad", None)
     cache.pop("shot", None)
     if res.get("screenshot_width"):
         cache["shot"] = [res["screenshot_width"], res["screenshot_height"]]
@@ -257,8 +308,9 @@ def target(a) -> tuple[dict, int | None, int | None, list[float] | None]:
     return {**args, "x": x, "y": y}, pid, window, [x / shot[0], y / shot[1]] if shot else None
 
 
-def act(a, tool: str, extra: dict, click: bool = False) -> None:
-    args, pid, window, at = target(a)
+def act(a, tool: str, extra: dict, click: bool = False, at: list[float] | None = None) -> None:
+    args, pid, window, found = target(a)
+    at = at or found
     if pid and tool == "click":
         watch_switch(pid)
     if pid and window:
@@ -287,12 +339,32 @@ def cmd_type(a) -> None:
     act(a, "type_text", {"text": text_of(a)})
 
 
+def key_position(a, key: str) -> list[float] | None:
+    """The on-screen button for this key, so the cursor shows what is being pressed."""
+    cache = load(a.session)
+    pid, window = a.pid or cache.get("pid"), a.window or cache.get("window")
+    if not (pid and window):
+        return None
+    if cache.get("pid") != pid or cache.get("window") != window or "keypad" not in cache:
+        # Nothing was inspected here yet, so this read cannot expire a token the agent holds.
+        try:
+            elements = read_window(a.session, pid, window).get("elements", [])
+        except RuntimeError:
+            return None
+        bounds = window_bounds(elements)
+        cache.update(pid=pid, window=window, bounds=bounds, points={}, keypad=keypad(elements, bounds))
+        cache.pop("shot", None)
+        save(a.session, cache)
+    return cache["keypad"].get(key)
+
+
 def cmd_key(a) -> None:
     keys = a.keys.lower().split("+")
     if len(keys) > 1:
         act(a, "hotkey", {"keys": keys})
     else:
-        act(a, "press_key", {"key": keys[0]})
+        at = None if a.token else key_position(a, keys[0])
+        act(a, "press_key", {"key": keys[0]}, click=at is not None, at=at)
 
 
 def cmd_scroll(a) -> None:
@@ -334,6 +406,8 @@ def parser() -> argparse.ArgumentParser:
             s.add_argument("--token", help="row from `cmm inspect`")
 
     add(sub, "status", cmd_status, "check macOS permissions", session=False)
+    s = add(sub, "permissions", cmd_permissions, "ask the user for the macOS permissions and wait", session=False)
+    s.add_argument("--wait", type=int, default=90, metavar="SECONDS")
     s = add(sub, "windows", cmd_windows, "list windows", session=False)
     s.add_argument("--app")
     s.add_argument("--pid", type=int)

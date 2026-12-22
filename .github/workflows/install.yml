@@ -1,0 +1,37 @@
+name: install
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  clean-mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]  # Apple silicon and Intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests
+      - name: Install on a Mac that has never had it
+        run: |
+          mkdir -p ~/.claude
+          ./install.sh
+      - name: Check what was installed
+        run: |
+          cua="$(~/.local/bin/cua-driver --version)"; echo "$cua"; grep -q 0.82.1 <<<"$cua"
+          for place in ~/.agents ~/.claude; do cmp skill/SKILL.md "$place/skills/control-my-mac/SKILL.md"; done
+          # Nobody can flip the switches here. Each command must stop and say what to do.
+          ~/.local/bin/cua-driver status || true
+          ~/.local/bin/cmm windows 2>windows.txt || true; cat windows.txt
+          grep -q "cmm permissions" windows.txt
+          ~/.local/bin/cmm permissions --wait 15 2>grant.txt || true; cat grant.txt
+          grep -q "run this again" grant.txt
+      - name: Update, then remove
+        run: |
+          ./install.sh
+          ./uninstall.sh
+          test ! -e ~/.local/bin/cmm && test ! -e ~/.claude/skills/control-my-mac
