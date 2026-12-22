@@ -7,7 +7,9 @@ description: See and operate apps on the user's real, signed-in Mac with the `cm
 
 `cmm` works in the background with its own visible cursor. The user keeps their mouse, keyboard and front window. Run `cmm <command> --help` for options.
 
-Use a normal shell (`ssh mac`) for files, builds and commands. For public pages that need no login, use your own browser or web tools.
+Use a normal shell for files, builds and commands. For public pages that need no login, use your own browser or web tools.
+
+If `cmm` is not found, try `~/.local/bin/cmm`. If it is not there either, follow https://raw.githubusercontent.com/mohiwalla/control-my-mac/main/llms.txt. If it reports a missing permission, run `cmm permissions` and tell the user which switch to turn on.
 
 ## Loop
 

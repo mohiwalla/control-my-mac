@@ -197,6 +197,39 @@ def cmd_status(_a) -> None:
     show(call("check_permissions"))
 
 
+PERMISSIONS = {
+    "accessibility": ("Accessibility", "Privacy_Accessibility"),
+    "screen_recording": ("Screen & System Audio Recording", "Privacy_ScreenCapture"),
+}
+
+
+def cmd_permissions(a) -> None:
+    """Ask macOS for what is missing, one switch at a time, and wait for the user."""
+    def missing() -> list[str]:
+        status = call("check_permissions", {"prompt": False})
+        return [k for k in PERMISSIONS if not status.get(k)]
+
+    deadline, asked = time.time() + a.wait, None
+    while left := missing():
+        name, pane = PERMISSIONS[left[0]]
+        if left[0] != asked:
+            asked = left[0]
+            # Puts CuaDriver in the list, so the user only has to flip the switch.
+            call("check_permissions", {"prompt": True, "probe_direct_capture": False})
+            run(["open", f"x-apple.systempreferences:com.apple.preference.security?{pane}"])
+            print(f"Waiting for the user: turn on CuaDriver under Privacy & Security > {name}", flush=True)
+        if time.time() > deadline:
+            raise RuntimeError(f"{name} is still off for CuaDriver. Ask the user to turn it on, then run this again")
+        time.sleep(1)
+    if asked:
+        # A running app may only see a new permission after it starts again.
+        run(["cua-driver", "stop"])
+        ensure_driver()
+        if missing():
+            raise RuntimeError("macOS has not applied the permission yet. Run this again")
+    print("Ready: CuaDriver has both permissions")
+
+
 def cmd_windows(a) -> None:
     payload = {k: v for k, v in (("pid", a.pid), ("on_screen_only", a.on_screen or None)) if v is not None}
     for w in call("list_windows", payload).get("windows", []):
@@ -381,6 +414,8 @@ def parser() -> argparse.ArgumentParser:
             s.add_argument("--token", help="row from `cmm inspect`")
 
     add(sub, "status", cmd_status, "check macOS permissions", session=False)
+    s = add(sub, "permissions", cmd_permissions, "ask the user for the macOS permissions and wait", session=False)
+    s.add_argument("--wait", type=int, default=90, metavar="SECONDS")
     s = add(sub, "windows", cmd_windows, "list windows", session=False)
     s.add_argument("--app")
     s.add_argument("--pid", type=int)

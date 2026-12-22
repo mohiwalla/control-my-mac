@@ -1,0 +1,33 @@
+name: install
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  clean-mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests
+      - name: Install on a Mac that has never had it
+        run: |
+          mkdir -p ~/.claude
+          ./install.sh
+      - name: Check what was installed
+        run: |
+          ~/.local/bin/cmm status
+          ~/.local/bin/cmm windows
+          cua="$(~/.local/bin/cua-driver --version)"; echo "$cua"; grep -q 0.82.1 <<<"$cua"
+          for place in ~/.agents ~/.claude; do cmp skill/SKILL.md "$place/skills/control-my-mac/SKILL.md"; done
+          # Nobody can flip the switches here, so this must stop and name the first one.
+          if ~/.local/bin/cmm status | grep -q '"accessibility":false'; then
+            ! ~/.local/bin/cmm permissions --wait 2 2>err.txt; cat err.txt; grep -q "still off" err.txt
+          fi
+      - name: Update, then remove
+        run: |
+          ./install.sh
+          ./uninstall.sh
+          test ! -e ~/.local/bin/cmm && test ! -e ~/.claude/skills/control-my-mac

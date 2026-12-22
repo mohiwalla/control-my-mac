@@ -59,7 +59,7 @@ class Cmm(unittest.TestCase):
 
     def calls(self, tool):
         log = [json.loads(l) for l in (self.home / "log").read_text().splitlines()]
-        return [json.loads(i) for n, a, i in log if n == "cua-driver" and a[1] == tool]
+        return [json.loads(i) for n, a, i in log if n == "cua-driver" and a[0] == "call" and a[1] == tool]
 
     def cursor(self):
         log = [json.loads(l) for l in (self.home / "log").read_text().splitlines()]
@@ -87,6 +87,22 @@ class Cmm(unittest.TestCase):
                 return
             time.sleep(0.05)
         self.fail("no watcher was started")
+
+    def test_permissions_asks_once_per_switch_and_reports_what_is_off(self):
+        off, half, on = ({"accessibility": a, "screen_recording": s} for a, s in ((False, False), (True, False), (True, True)))
+        opener = self.home / ".local/bin/open"
+        opener.write_text(FAKE)
+        opener.chmod(0o755)
+        # Each prompting call takes a reply too.
+        self.replies({"check_permissions": [off, off, half, half, on]})
+        r = self.cmm("permissions")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([c["prompt"] for c in self.calls("check_permissions")].count(True), 2)
+        self.assertIn("Ready", r.stdout)
+        self.replies({"check_permissions": [half]})
+        r = self.cmm("permissions", "--wait", "0")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Screen", r.stderr)
 
     def test_unknown_control_leaves_the_cursor_where_it_is(self):
         self.inspect()

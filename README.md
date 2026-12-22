@@ -6,19 +6,30 @@ Let an agent operate apps in your signed-in Mac session from one command line. Y
 
 ## Install
 
-On the Mac, install Cua Driver and the Xcode command line tools, then:
+Tell your agent, on the Mac you want it to use:
 
-```bash
-./install.sh
+```text
+Install this: https://raw.githubusercontent.com/mohiwalla/control-my-mac/main/llms.txt
 ```
 
-Allow **CuaDriver** under Privacy & Security for both Accessibility and Screen Recording. Nothing else needs a grant, including SSH.
+It does the rest, including the skill that teaches agents to use it. You turn on **CuaDriver** in System Settings when macOS asks, for Accessibility and Screen Recording. Then ask any agent for something like "open Notes and read my latest note".
 
-Any program running as you can send commands to Cua Driver once it has these permissions. Install it only on a Mac where you trust what runs.
+<details>
+<summary>Install it yourself</summary>
+
+```bash
+git clone https://github.com/mohiwalla/control-my-mac ~/.local/share/control-my-mac
+~/.local/share/control-my-mac/install.sh
+~/.local/bin/cmm permissions
+```
+
+Run the installer again after `git pull` to update. `uninstall.sh` removes it.
+
+</details>
+
+Any program running as you can send commands to Cua Driver once it has these permissions. Install it only on a Mac where you trust what runs. Cua Driver also sends anonymous usage data unless you run `cua-driver telemetry disable`.
 
 For pages in the Chrome you are signed in to, add [Control My Browser](https://github.com/mohiwalla/control-my-browser).
-
-To use the Mac from another machine that can already SSH to it, install `bin/cmm-remote` there as `cmm`. Set `CMM_HOST` if the SSH host is not called `mac`.
 
 ## Use
 
@@ -30,6 +41,10 @@ cmm finish
 ```
 
 [The agent skill](skill/SKILL.md) describes the full workflow.
+
+## From another computer
+
+If another computer can already reach the Mac over SSH, agents there can use it too. Copy `bin/cmm-remote` to that computer as `cmm`, copy the `skill` folder to its agent's skills, and set `CMM_HOST` to the Mac's SSH name (the default is `mac`).
 
 ## Your own cursor
 

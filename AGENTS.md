@@ -12,3 +12,4 @@ Read [the project overview](README.md) and [the design and test plan](docs/desig
 - Run `python3 -m unittest discover -s tests` anywhere and `python3 tests/mac/live.py` on the Mac. The live run switches apps, so it waits until the user pauses.
 - Keep `cmm-cursor watch` starting before each click, and keep it running after `finish`. Without it, a user who switches to an app the agent clicked in gets its keyboard but not its window. Raising the window directly is not enough: it comes up without the keyboard.
 - [Control My Browser](https://github.com/mohiwalla/control-my-browser) loads `bin/cmm` as a module and uses its functions. Run that project's tests after renaming or changing one.
+- `llms.txt` is what users paste to their agent. Keep it, `install.sh` and `skill/SKILL.md` free of anyone's own setup: no host names, remote access or personal paths. `.github/workflows/install.yml` runs the installer on a clean Mac.
