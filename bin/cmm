@@ -400,10 +400,14 @@ def cmd_web_new(a) -> None:
     if not re.match(r"https?://", a.url):
         raise RuntimeError("Pass an http or https address")
     before = bind(a.session, web["pid"], web["window"])["tabs"]
-    app = run(["ps", "-o", "comm=", "-p", str(web["pid"])]).stdout.split("/Contents/")[0].strip()
-    if run(["open", "-g", "-a", app, a.url]).returncode != 0:
-        raise RuntimeError(f"Could not open a tab in {app}")
-    # The driver has no call for this. A new tab always shows first, so put the user's back.
+    # Not `open -g`: Chrome brings itself to the front for a link from outside.
+    # The page's own controls count towards the limit and can push the toolbar out.
+    res = read_window(a.session, web["pid"], web["window"], limit=3000)
+    buttons = [e for e in res.get("elements", []) if e.get("role") == "AXButton" and e.get("label") == "New Tab"]
+    if len(buttons) != 1:
+        raise RuntimeError("Could not find Chrome's New Tab button. The screen may be locked")
+    call("click", {"element_token": buttons[0]["element_token"], "session": a.session, "delivery_mode": "background"})
+    # A new tab always shows first, so put the user's back.
     deadline = time.time() + 5
     while True:
         web = bind(a.session, web["pid"], web["window"])
@@ -418,7 +422,7 @@ def cmd_web_new(a) -> None:
         if len(web["tabs"]) > len(before) and fresh:
             break
         if time.time() > deadline:
-            raise RuntimeError("The tab opened in another Chrome window. Run `cmm windows` and attach to that one")
+            raise RuntimeError("No new tab appeared. Check with `cmm web tabs` before trying again")
         time.sleep(0.1)
     shown = next((t.get("title") for t in before if t.get("active")), None)
     try:
@@ -427,7 +431,12 @@ def cmd_web_new(a) -> None:
         restored = False
     if not restored:
         print("Could not switch back to the tab the user was on. Tell them.", file=sys.stderr)
-    print(f"tab {fresh[0]}" if len(fresh) == 1 else "Opened. Run `cmm web tabs` to find it")
+    if len(fresh) != 1:
+        raise RuntimeError("Several tabs opened at once, so the address was not loaded. Run `cmm web tabs`")
+    call("browser_navigate", {
+        "target_id": web["target"], "tab_id": web["tabs"][fresh[0]]["tab_id"], "session": a.session, "url": a.url,
+    })
+    print(f"tab {fresh[0]}")
 
 
 def cmd_web_read(a) -> None:

@@ -130,21 +130,20 @@ class Cmm(unittest.TestCase):
         def state(*tabs):
             return {"mutation_allowed": True, "target_id": "b", "tabs": [
                 {"tab_id": u, "url": u, "title": t, "active": on} for u, t, on in tabs]}
-        mine, new = ("https://a.test/", "Mine", True), ("https://b.test/", "New", True)
+        mine, new = ("https://a.test/", "Mine", True), ("chrome://newtab/", "New Tab", True)
         self.replies({
             "get_browser_state": [state(mine), state(mine), state(new, (*mine[:2], False))],
             "get_window_state": [{"elements": [
-                {"role": "AXRadioButton", "subrole": "AXTabButton", "label": "New", "element_token": "s2:1"},
+                {"role": "AXRadioButton", "subrole": "AXTabButton", "label": "New Tab", "element_token": "s2:1"},
                 {"role": "AXRadioButton", "subrole": "AXTabButton", "label": "Mine - Pinned", "element_token": "s2:2"},
+                {"role": "AXButton", "label": "New Tab", "element_token": "s2:3"},
             ]}],
         })
-        for name in ("open", "ps"):
-            (self.home / ".local/bin" / name).write_text("#!/bin/sh\n")
-            (self.home / ".local/bin" / name).chmod(0o755)
         self.assertEqual(self.cmm("web", "attach", "--pid", "5", "--window", "9").returncode, 0)
         r = self.cmm("web", "new", "https://b.test/")
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "tab 0"), r.stderr)
-        self.assertEqual([c["element_token"] for c in self.calls("click")], ["s2:2"])
+        self.assertEqual([c["element_token"] for c in self.calls("click")], ["s2:3", "s2:2"])
+        self.assertEqual(self.calls("browser_navigate")[0]["tab_id"], "chrome://newtab/")
 
     def test_inexact_browser_window_is_not_used(self):
         self.replies({"get_browser_state": [{"status": "ok", "mutation_allowed": False, "tabs": [], "target_id": "t"}]})

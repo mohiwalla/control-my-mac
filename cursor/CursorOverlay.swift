@@ -29,8 +29,9 @@ struct CursorReply: Codable {
 }
 
 /// How long a session may go without a request before its cursor removes itself,
-/// so an agent that crashed never leaves a cursor behind.
-let idleLimit = 900.0
+/// so an agent that crashed or forgot to finish does not leave one behind. The next
+/// request starts it again, so an agent that was only thinking loses nothing.
+let idleLimit = 120.0
 
 struct TargetWindow {
     let bounds: CGRect
