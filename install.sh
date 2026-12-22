@@ -32,7 +32,11 @@ if [[ ! -x "$driver" ]]; then
   echo "Installing Cua Driver $tested_driver"
   # Its own setup would connect other agents and ask for permissions a second way.
   installer="$(curl -fsSL https://cua.ai/driver/install.sh)"
-  CUA_DRIVER_RS_VERSION="$tested_driver" CUA_DRIVER_NO_CONNECT=1 CUA_DRIVER_NO_TEST=1 /bin/bash -c "$installer"
+  # Its closing advice is for using it alone, so show the output only if it fails.
+  log="$(mktemp)"
+  CUA_DRIVER_RS_VERSION="$tested_driver" CUA_DRIVER_NO_CONNECT=1 CUA_DRIVER_NO_TEST=1 \
+    /bin/bash -c "$installer" >"$log" 2>&1 || { cat "$log" >&2; exit 1; }
+  rm -f "$log"
 fi
 [[ -x "$bin/cua-driver" ]] || ln -sf "$driver" "$bin/cua-driver"
 
