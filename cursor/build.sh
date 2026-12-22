@@ -6,6 +6,7 @@ mkdir -p "$(dirname -- "$out")"
 swiftc -O -parse-as-library \
   "$dir/CursorMotion.swift" \
   "$dir/AgentPointer.swift" \
+  "$dir/RaiseWatch.swift" \
   "$dir/CursorOverlay.swift" \
   -framework AppKit -framework QuartzCore -framework CoreGraphics \
   -o "$out"

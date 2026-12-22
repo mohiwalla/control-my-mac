@@ -4,6 +4,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -62,7 +63,7 @@ class Cmm(unittest.TestCase):
 
     def cursor(self):
         log = [json.loads(l) for l in (self.home / "log").read_text().splitlines()]
-        return [a for n, a, _ in log if n == "cmm-cursor"]
+        return [a for n, a, _ in log if n == "cmm-cursor" and a[0] != "watch"]
 
     def inspect(self):
         r = self.cmm("inspect", "--pid", "5", "--window", "9")
@@ -76,6 +77,16 @@ class Cmm(unittest.TestCase):
         self.assertEqual(shown[shown.index("--nx") + 1], "0.250000")
         self.assertEqual(shown[shown.index("--ny") + 1], "0.500000")
         self.assertEqual(len(self.calls("click")), 1)
+
+    def test_click_keeps_the_users_later_switch_working(self):
+        self.inspect()
+        self.cmm("click", "--token", "s1:1")
+        want = json.dumps(["watch", "--pid", "5"])
+        for _ in range(100):  # The watcher runs on its own, so its log line can come late.
+            if want in (self.home / "log").read_text():
+                return
+            time.sleep(0.05)
+        self.fail("no watcher was started")
 
     def test_unknown_control_leaves_the_cursor_where_it_is(self):
         self.inspect()

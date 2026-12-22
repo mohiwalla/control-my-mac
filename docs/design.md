@@ -23,6 +23,8 @@ The first plan was a new Swift driver. Cua Driver already covered input, capture
 
 Two Cua Driver safeguards undo an app that jumps forward during an action. They also undo you when you switch to the app the agent is using. `install.sh` therefore disables the first (`CUA_DRIVER_DISABLE_KEY_FOCUS_GUARD=1`) and shortens the second (`CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS=150`). The cost is that an app which raises itself, or opens a menu, after a background click may stay in front.
 
+A third problem has no setting. Before pressing a control in the background, the driver tells the app it is active and never takes that back (0.82.1; the code is unchanged in 0.83.0). When you later switch to the app it gets the keyboard, but its window stays underneath. Every click therefore starts `cmm-cursor watch`, one per app. It waits for you to switch there. If the window is buried, it hands the front to your previous app for 20 ms and returns, which clears the stale state, then exits. It can outlive the agent's session, because the problem does too.
+
 ## Uncertain results
 
 A click can land even when the caller sees an error. `cmm` never repeats an action by itself. The exception is a session the driver refused as ended, because it sent no input. Agents read the window again before deciding to retry.
@@ -30,6 +32,7 @@ A click can land even when the caller sees an error. `cmm` never repeats an acti
 ## Known limits
 
 - Starting a new Chrome process brings it to the front, even when asked not to. `cmm web` only attaches to a Chrome that is already running.
+- With many tabs open, the driver cannot turn on Chrome's remote debugging itself (it looks for the new tab's Close button too early). `cmm web attach` then asks for it to be turned on by hand.
 - Chrome must come forward once to approve a connection. The approval lasts up to 8 hours, or 30 minutes without use.
 - The cursor follows a Chrome page control only when its tab is showing and its name is unique in the window.
 - Some canvas, game and remote desktop views ignore background input.

@@ -150,6 +150,17 @@ def cursor(session: str, pid: int, window: int, at: list[float] | None = None, c
         print(f"[cursor] {r.stderr.strip()}", file=sys.stderr)
 
 
+def watch_switch(pid: int) -> None:
+    """Keep the user's later switch into this app working. See cursor/RaiseWatch.swift."""
+    try:
+        subprocess.Popen(
+            ["cmm-cursor", "watch", "--pid", str(pid)], env=ENV, start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except OSError as e:
+        print(f"[cursor] {e}", file=sys.stderr)
+
+
 # --- native apps ----------------------------------------------------------
 
 
@@ -248,6 +259,8 @@ def target(a) -> tuple[dict, int | None, int | None, list[float] | None]:
 
 def act(a, tool: str, extra: dict, click: bool = False) -> None:
     args, pid, window, at = target(a)
+    if pid and tool == "click":
+        watch_switch(pid)
     if pid and window:
         cursor(a.session, pid, window, at, click)
     show(call(tool, {**args, **extra, "session": a.session}))
@@ -337,6 +350,13 @@ def cmd_web_attach(a) -> None:
             raise RuntimeError(
                 "Chrome must come to the front once to ask its owner to allow this. "
                 "Ask the user first, then repeat with --foreground."
+            ) from ex
+        if "Close button" in str(ex):
+            # With many tabs open the driver looks for the button before Chrome has drawn it.
+            raise RuntimeError(
+                "The driver could not turn on Chrome's remote debugging by itself and left an empty New Tab open. "
+                "Ask the user to open chrome://inspect/#remote-debugging, tick the box that allows it "
+                "and close that tab. Then attach again."
             ) from ex
         raise
     print_tabs(bind(a.session, a.pid, a.window))

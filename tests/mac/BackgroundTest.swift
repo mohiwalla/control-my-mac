@@ -25,8 +25,10 @@ for v in [field, label, button] { window.contentView!.addSubview(v) }
 window.orderBack(nil)
 write("\(window.windowNumber) \(ProcessInfo.processInfo.processIdentifier)")
 // SIGUSR1 minimizes the window, SIGUSR2 restores it and SIGHUP raises it as a mouse press would.
+// SIGWINCH writes whether the window has the keyboard to <output>.key.
 var sources: [DispatchSourceSignal] = []
-for (sig, act) in [(SIGUSR1, { window.miniaturize(nil) }), (SIGUSR2, { window.deminiaturize(nil); window.orderBack(nil) }), (SIGHUP, { window.orderFrontRegardless() })] {
+for (sig, act) in [(SIGUSR1, { window.miniaturize(nil) }), (SIGUSR2, { window.deminiaturize(nil); window.orderBack(nil) }), (SIGHUP, { window.orderFrontRegardless() }),
+                   (SIGWINCH, { try! "\(window.isKeyWindow)".write(toFile: (CommandLine.arguments[1] as NSString).deletingPathExtension + ".key", atomically: true, encoding: .utf8) })] {
     signal(sig, SIG_IGN)
     let s = DispatchSource.makeSignalSource(signal: sig, queue: .main)
     s.setEventHandler { MainActor.assumeIsolated { act() } }

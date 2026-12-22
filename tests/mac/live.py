@@ -151,6 +151,8 @@ print(String(data: try! JSONSerialization.data(withJSONObject: r), encoding: .ut
         user_app, user_path = front()
         bad = []
         for delay in (0, 0.1, 0.3, 0.8, 1.2):
+            if idle() < time.time() - began:
+                break  # You are back. Stop switching apps under you.
             t = token("live-a", a, "Check value")
             n = len(presses(a))
             p = subprocess.Popen([CMM, "click", "--session", "live-a", "--token", t], stdout=subprocess.DEVNULL)
@@ -168,6 +170,17 @@ print(String(data: try! JSONSerialization.data(withJSONObject: r), encoding: .ut
         disturbed = "" if idle() > time.time() - began else "INVALID, you used the Mac during this check. "
         check("switching to and from the controlled app sticks during clicks", not bad and not disturbed, disturbed + "; ".join(bad))
 
+        # The app must still come up after the agent has left, and take the keyboard.
+        wait_idle(5)
+        cmm("live-c", "click", "--token", token("live-c", a, "Check value"))
+        cmm("live-c", "finish"); time.sleep(1)
+        sh("open", a["path"]); time.sleep(1)
+        top = next(w for w in stack() if w[2] != "cmm-cursor")
+        os.kill(a["pid"], signal.SIGWINCH); time.sleep(0.2)
+        keyed = a["out"].with_suffix(".key").read_text()
+        check("switching after the agent finished raises the window with the keyboard", top[0] == a["window"] and keyed == "true", f"top={top[2]} key={keyed}")
+        sh("open", user_path); time.sleep(1)
+
         sh("open", a["path"]); time.sleep(1)
         blinks = sh(str(TMP / "stack"), str(a["window"]), str(a["pid"]))
         sh("open", user_path); time.sleep(1)
@@ -176,7 +189,7 @@ print(String(data: try! JSONSerialization.data(withJSONObject: r), encoding: .ut
         cmm("live-a", "finish"); time.sleep(0.5)
         check("finish removes the cursor", not cursors())
     finally:
-        for s in ("live-a", "live-b"):
+        for s in ("live-a", "live-b", "live-c"):
             subprocess.run([CMM, "finish", "--session", s], capture_output=True, text=True)
         os.kill(a["pid"], signal.SIGTERM)
         sh("rm", "-rf", str(TMP))
