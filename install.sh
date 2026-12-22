@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run on the Mac. Builds the cursor, installs cmm and starts Cua Driver at login.
 #   ./install.sh                     native apps only
-#   ./install.sh --signed-in-chrome  also let agents attach to your running Chrome
+#   ./install.sh --signed-in-chrome  also let control-my-browser connect to your Chrome
 set -euo pipefail
 grant=""
 case "${1:-}" in

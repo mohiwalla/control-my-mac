@@ -1,6 +1,6 @@
 import Foundation
 
-// All motion is evaluated in viewport pixels, matching the verified 60 Hz / 240 Hz spring flight model.
+// All motion is evaluated in viewport pixels.
 private typealias V = SIMD2<Double>
 private func length(_ v: V) -> Double { hypot(v.x, v.y) }
 private func unit(_ v: V) -> V { length(v) < 0.001 ? V(1, 0) : v / length(v) }

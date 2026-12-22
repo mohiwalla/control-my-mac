@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run cmm on a Mac over SSH. Install as `cmm` on the other machine.
 
+It runs the command it is named after, so a link called `cmb` runs cmb.
+
 CMM_HOST names the Mac (default: mac). Screenshot paths are local: the image is
 copied back here. Standard input is passed through, so `--text -` works.
 """
@@ -11,6 +13,7 @@ import subprocess
 import sys
 import uuid
 
+NAME = pathlib.Path(sys.argv[0]).name
 HOST = os.environ.get("CMM_HOST", "mac")
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 
@@ -20,14 +23,14 @@ def main() -> int:
     shot = None
     if "--screenshot" in args[:-1]:
         shot = args.index("--screenshot") + 1
-    elif args[:2] == ["web", "screenshot"] and len(args) > 2 and not args[-1].startswith("-"):
+    elif NAME == "cmb" and args[:1] == ["screenshot"] and len(args) > 1 and not args[-1].startswith("-"):
         shot = len(args) - 1
     local = remote = None
     if shot is not None:
         local = pathlib.Path(args[shot]).expanduser().resolve()
         remote = f"~/.cache/control-my-mac/{uuid.uuid4().hex}.png"
         args[shot] = remote
-    command = "~/.local/bin/cmm " + shlex.join(args)
+    command = f"~/.local/bin/{shlex.quote(NAME)} " + shlex.join(args)
     if os.environ.get("CMM_SESSION"):
         command = f"CMM_SESSION={shlex.quote(os.environ['CMM_SESSION'])} {command}"
     code = subprocess.call(["ssh", "-T", *SSH_OPTIONS, HOST, command])

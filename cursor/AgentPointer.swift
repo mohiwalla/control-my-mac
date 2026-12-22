@@ -1,9 +1,12 @@
 import AppKit
 
-// Input-transparent cursor overlay view using the exact verified animation timings and glow.
+// Input-transparent cursor overlay view with its glow, wiggle and click ring.
 @MainActor final class AgentPointer: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Size of the pointer, its glow and its click ring.
+    private static let scale = 0.85
 
     private let arrow = CALayer()
     private let artwork = CALayer()
@@ -38,7 +41,7 @@ import AppKit
     private var reduce: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     private static func makeFallbackArtworkImage() -> CGImage? {
-        // Original Retina vector fallback (23x24pt @2x = 46x48px) when no custom cursor PNG is installed next to the binary.
+        // Original Retina vector fallback (23x24pt @2x = 46x48px) when there is no custom image.
         let scale = 2.0
         let width = Int(23 * scale)
         let height = Int(24 * scale)
@@ -84,23 +87,13 @@ import AppKit
         super.init(frame: frame)
         wantsLayer = true
 
-        let binDir = Bundle.main.executableURL!.deletingLastPathComponent()
-        let candidates = [
-            binDir.appendingPathComponent("cursor-chat.png"),
-            FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".local/share/control-my-mac/cursor/cursor-chat.png"),
-        ]
-        var loaded: CGImage?
-        for url in candidates {
-            if let img = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                loaded = img
-                break
-            }
-        }
+        // An optional replacement image, pointing up and left.
+        let custom = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/control-my-mac/cursor.png")
+        let loaded = NSImage(contentsOf: custom)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
 
         let glow = NSColor(srgbRed: 0.2, green: 156.0 / 255, blue: 1, alpha: 1).cgColor
         artwork.contents = loaded ?? Self.makeFallbackArtworkImage()
-        artwork.bounds = CGRect(x: 0, y: 0, width: 23, height: 24)
+        artwork.bounds = CGRect(x: 0, y: 0, width: 23 * Self.scale, height: 24 * Self.scale)
         // Pin the actual pointing tip (4.5, 3.8 in 23x24pt) to (0, 0) so the click point,
         // white ripple center, rotation pivot, and press squash all anchor at the tip.
         artwork.anchorPoint = CGPoint(x: 4.5 / 23.0, y: 3.8 / 24.0)
@@ -109,16 +102,16 @@ import AppKit
         artwork.shadowColor = glow
         artwork.shadowOpacity = 0.9
         artwork.shadowOffset = .zero
-        artwork.shadowRadius = 6
+        artwork.shadowRadius = 6 * Self.scale
 
         arrow.addSublayer(artwork)
         arrow.shadowColor = glow
         arrow.shadowOpacity = 0.48
-        arrow.shadowRadius = 15
+        arrow.shadowRadius = 15 * Self.scale
         arrow.shadowOffset = .zero
         arrow.opacity = 0
 
-        pulse.path = CGPath(ellipseIn: CGRect(x: -15, y: -15, width: 30, height: 30), transform: nil)
+        pulse.path = CGPath(ellipseIn: CGRect(x: -15, y: -15, width: 30, height: 30).applying(CGAffineTransform(scaleX: Self.scale, y: Self.scale)), transform: nil)
         pulse.fillColor = nil
         pulse.strokeColor = NSColor.white.withAlphaComponent(0.9).cgColor
         pulse.lineWidth = 2
