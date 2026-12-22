@@ -14,7 +14,7 @@ On the Mac, install Cua Driver and the Xcode command line tools, then:
 
 Allow **CuaDriver** under Privacy & Security for both Accessibility and Screen Recording. Nothing else needs a grant, including SSH.
 
-To let agents use pages in your running Chrome, install with `./install.sh --signed-in-chrome`. Any program running as you can then ask Cua Driver for access to your logged-in pages, and Chrome asks you to approve the first connection.
+To let agents use pages in your running Chrome, install with `./install.sh --signed-in-chrome`. Any program running as you can then ask Cua Driver for access to your logged-in pages, and Chrome asks you to approve the first connection. On macOS 27 this also needs Full Disk Access for CuaDriver, because Chrome's connection file is in a protected folder. If attaching fails to turn on remote debugging, tick the box at `chrome://inspect/#remote-debugging`.
 
 To use the Mac from another machine that can already SSH to it, install `bin/cmm-remote` there as `cmm`. Set `CMM_HOST` if the SSH host is not called `mac`.
 

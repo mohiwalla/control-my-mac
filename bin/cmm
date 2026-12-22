@@ -378,6 +378,58 @@ def cmd_web_tabs(a) -> None:
     print_tabs(bind(a.session, web["pid"], web["window"]))
 
 
+def select_tab(session: str, web: dict, title: str) -> bool:
+    """Show the tab with this title again, if exactly one tab has it."""
+    # The page's own controls count towards the limit and can push the tabs out.
+    res = read_window(session, web["pid"], web["window"], limit=3000)
+    # Chrome adds notes to a tab's label, such as " - Pinned".
+    hits = [
+        e for e in res.get("elements", [])
+        if e.get("subrole") == "AXTabButton" and (e.get("label") == title or (e.get("label") or "").startswith(title + " - "))
+    ]
+    if not title or len(hits) != 1:
+        return False
+    call("click", {"element_token": hits[0]["element_token"], "session": session, "delivery_mode": "background"})
+    return True
+
+
+def cmd_web_new(a) -> None:
+    web = load(a.session).get("web")
+    if not web:
+        raise RuntimeError("Run `cmm web attach` first")
+    if not re.match(r"https?://", a.url):
+        raise RuntimeError("Pass an http or https address")
+    before = bind(a.session, web["pid"], web["window"])["tabs"]
+    app = run(["ps", "-o", "comm=", "-p", str(web["pid"])]).stdout.split("/Contents/")[0].strip()
+    if run(["open", "-g", "-a", app, a.url]).returncode != 0:
+        raise RuntimeError(f"Could not open a tab in {app}")
+    # The driver has no call for this. A new tab always shows first, so put the user's back.
+    deadline = time.time() + 5
+    while True:
+        web = bind(a.session, web["pid"], web["window"])
+        # Tab ids change on every read, so tell the new tab by its address.
+        seen = [t.get("url") for t in before]
+        fresh = []
+        for i, t in enumerate(web["tabs"]):
+            if t.get("url") in seen:
+                seen.remove(t.get("url"))
+            elif t.get("url") not in (None, "", "about:blank"):
+                fresh.append(i)
+        if len(web["tabs"]) > len(before) and fresh:
+            break
+        if time.time() > deadline:
+            raise RuntimeError("The tab opened in another Chrome window. Run `cmm windows` and attach to that one")
+        time.sleep(0.1)
+    shown = next((t.get("title") for t in before if t.get("active")), None)
+    try:
+        restored = select_tab(a.session, web, shown or "")
+    except RuntimeError:
+        restored = False
+    if not restored:
+        print("Could not switch back to the tab the user was on. Tell them.", file=sys.stderr)
+    print(f"tab {fresh[0]}" if len(fresh) == 1 else "Opened. Run `cmm web tabs` to find it")
+
+
 def cmd_web_read(a) -> None:
     web, args = tab_args(a)
     payload = {**args, "snapshot_format": "semantic_v2"}
@@ -544,6 +596,7 @@ def parser() -> argparse.ArgumentParser:
     s = tab("read", cmd_web_read, "read a page and its controls")
     s.add_argument("--query")
     s.add_argument("--more", metavar="CONTINUATION")
+    add(websub, "new", cmd_web_new, "open a URL in a new tab, then show the user's tab again").add_argument("url")
     tab("goto", cmd_web_goto, "open a URL in a tab").add_argument("url")
     tab("click", cmd_web_click, "click a control", ref=True)
     s = tab("type", cmd_web_type, "type into a field", ref=True)

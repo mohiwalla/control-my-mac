@@ -25,7 +25,7 @@ Choose one short session name per task and use it on every call: `export CMM_SES
 
 1. `cmm web attach --pid P --window W` lists tabs. If it says to ask the user, ask, then repeat with `--foreground`: Chrome comes forward once for approval, which then lasts up to 8 hours.
 2. `cmm web read --tab N`, then `cmm web click|type|select|scroll --tab N --ref p1:3`, `cmm web goto --tab N URL`, `cmm web screenshot --tab N out.png`.
-3. Read again to confirm. Never navigate a tab the user has open for something else.
+3. Read again to confirm. Never navigate a tab the user has open for something else: `cmm web new URL` opens your own and prints its number. It shows for under a second before the user's tab returns, so open one and reuse it. Nothing closes it for you, so tell the user it is there.
 
 ## Rules
 

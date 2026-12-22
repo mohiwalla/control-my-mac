@@ -34,6 +34,7 @@ A click can land even when the caller sees an error. `cmm` never repeats an acti
 - Starting a new Chrome process brings it to the front, even when asked not to. `cmm web` only attaches to a Chrome that is already running.
 - With many tabs open, the driver cannot turn on Chrome's remote debugging itself (it looks for the new tab's Close button too early). `cmm web attach` then asks for it to be turned on by hand.
 - Chrome must come forward once to approve a connection. The approval lasts up to 8 hours, or 30 minutes without use.
+- Opening a tab shows it briefly. The driver has no call for a background tab, so `cmm web new` uses `open -g` and then selects the user's tab again. That second step needs an unlocked screen and a tab title no other tab shares.
 - The cursor follows a Chrome page control only when its tab is showing and its name is unique in the window.
 - Some canvas, game and remote desktop views ignore background input.
 - Nothing works while the Mac is locked.
